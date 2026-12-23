@@ -38,6 +38,8 @@ class RAGQueryRequest(BaseModel):
     document_ids: Optional[List[str]] = None
     top_k: int = Field(default=5, ge=1, le=20)
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    use_rerank: Optional[bool] = None
+    candidate_k: Optional[int] = Field(default=None, ge=1, le=50)
     history: List[ChatMessage] = Field(default_factory=list)
 
 
@@ -51,6 +53,8 @@ class SourceChunk(BaseModel):
     page_start: int
     page_end: int
     score: float
+    vector_score: Optional[float] = None
+    rerank_score: Optional[float] = None
     text: str
 
 
@@ -64,8 +68,13 @@ class PipelineTrace(BaseModel):
     context_chars: int
     embed_ms: float
     retrieve_ms: float
+    rerank_ms: float = 0.0
     generate_ms: float
     total_ms: float
+    reranked: bool = False
+    rerank_model: Optional[str] = None
+    rerank_candidates: int = 0
+    rerank_fallback: bool = False
     provider: Optional[str] = None
     model: Optional[str] = None
 

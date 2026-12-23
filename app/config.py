@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     default_top_k: int = 5
     min_similarity_score: float = 0.0
+    rerank_enabled: bool = True
+    rerank_model: str = "cohere/rerank-5-fast"
+    rerank_candidates: int = 20
+    rerank_fallback_on_error: bool = True
     max_context_chars: int = 12000
     max_history_messages: int = 6
     allowed_origins: str = "http://127.0.0.1:8501,http://localhost:8501"

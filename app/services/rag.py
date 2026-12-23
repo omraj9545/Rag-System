@@ -48,16 +48,20 @@ class RAGService:
         document_ids: Optional[List[str]] = None,
         top_k: int = 5,
         min_score: float = 0.0,
+        use_rerank: Optional[bool] = None,
+        candidate_k: Optional[int] = None,
         history: Optional[List[ChatMessage]] = None,
     ) -> RAGQueryResponse:
         total_start = time.perf_counter()
 
-        # 1. Retrieve relevant chunks from vector store
+        # 1. Retrieve (and optionally rerank) relevant chunks
         retrieval = await self.retriever.retrieve(
             query=question,
             top_k=top_k,
             min_score=min_score,
             document_ids=document_ids,
+            use_rerank=use_rerank,
+            candidate_k=candidate_k,
         )
 
         # 2. Enrich chunks with document metadata in a single query (no N+1)
@@ -102,6 +106,8 @@ class RAGService:
                     page_start=chunk.page_start,
                     page_end=chunk.page_end,
                     score=round(chunk.score, 4),
+                    vector_score=round(chunk.vector_score, 4),
+                    rerank_score=round(chunk.rerank_score, 4) if chunk.rerank_score is not None else None,
                     text=chunk.text,
                 )
             )
@@ -119,8 +125,13 @@ class RAGService:
                 context_chars=0,
                 embed_ms=retrieval.embed_ms,
                 retrieve_ms=retrieval.retrieve_ms,
+                rerank_ms=retrieval.rerank_ms,
                 generate_ms=0.0,
                 total_ms=round(total_ms, 1),
+                reranked=retrieval.reranked,
+                rerank_model=retrieval.rerank_model,
+                rerank_candidates=retrieval.rerank_candidates,
+                rerank_fallback=retrieval.rerank_fallback,
                 provider=None,
                 model=None,
             )
@@ -164,8 +175,13 @@ class RAGService:
             context_chars=context_chars,
             embed_ms=retrieval.embed_ms,
             retrieve_ms=retrieval.retrieve_ms,
+            rerank_ms=retrieval.rerank_ms,
             generate_ms=round(generate_ms, 1),
             total_ms=round(total_ms, 1),
+            reranked=retrieval.reranked,
+            rerank_model=retrieval.rerank_model,
+            rerank_candidates=retrieval.rerank_candidates,
+            rerank_fallback=retrieval.rerank_fallback,
             provider=llm.provider,
             model=llm.model,
         )

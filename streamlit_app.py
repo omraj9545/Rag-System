@@ -567,6 +567,9 @@ def render_sources(sources):
             excerpt = html.escape(str(src["text"]))
             score = max(0.0, min(1.0, float(src["score"])))
             pct = int(round(score * 100))
+            meta_line = f"{filename} &middot; {pages} &middot; Chunk {src['chunk_index']}"
+            if src.get("rerank_score") is not None and src.get("vector_score") is not None:
+                meta_line += f" &middot; vec {float(src['vector_score']):.3f}"
             cards_html.append(
                 f"<div class='source-card'>"
                 f"<div class='source-head'>"
@@ -574,7 +577,7 @@ def render_sources(sources):
                 f"<span class='cite-badge'>{src['citation_id']}</span>"
                 f"<div>"
                 f"<div class='source-doc-name'>{title}</div>"
-                f"<div class='source-meta'>{filename} &middot; {pages} &middot; Chunk {src['chunk_index']}</div>"
+                f"<div class='source-meta'>{meta_line}</div>"
                 f"</div>"
                 f"</div>"
                 f"<div class='score-meter'>"
@@ -599,6 +602,12 @@ def render_trace(trace):
             if provider and model
             else "Skipped (no chunks above threshold)"
         )
+        if trace.get("reranked") and trace.get("rerank_model"):
+            rerank_label = html.escape(f"{trace['rerank_model']} ({trace.get('rerank_candidates', 0)} candidates)")
+        elif trace.get("rerank_fallback"):
+            rerank_label = html.escape(f"{trace.get('rerank_model') or 'reranker'} (fallback to vector order)")
+        else:
+            rerank_label = "Off / skipped"
         st.markdown(
             f"<div class='trace-grid'>"
             f"<div class='trace-cell'><div class='trace-label'>Retrieved</div><div class='trace-val'>{trace['retrieved_count']}</div></div>"
@@ -609,16 +618,26 @@ def render_trace(trace):
             f"<div class='trace-foot'>"
             f"Embed {trace['embed_ms']:.0f} ms &middot; "
             f"Retrieve {trace['retrieve_ms']:.0f} ms &middot; "
+            f"Rerank {trace.get('rerank_ms', 0.0):.0f} ms &middot; "
             f"Generate {trace['generate_ms']:.0f} ms &middot; "
             f"Top-K {trace['top_k']} &middot; "
             f"Min score {trace['min_score']:.2f}<br>"
+            f"Reranker: {rerank_label}<br>"
             f"Model: {model_label}"
             f"</div>",
             unsafe_allow_html=True,
         )
 
 
-def run_rag_query(question: str, selected_doc_ids, top_k: int, min_score: float, show_trace: bool):
+def run_rag_query(
+    question: str,
+    selected_doc_ids,
+    top_k: int,
+    min_score: float,
+    use_rerank: bool,
+    candidate_k: int,
+    show_trace: bool,
+):
     history_payload = [
         {"role": m["role"], "content": m["content"]}
         for m in st.session_state["messages"][-6:]
@@ -634,6 +653,8 @@ def run_rag_query(question: str, selected_doc_ids, top_k: int, min_score: float,
                 "document_ids": selected_doc_ids or None,
                 "top_k": top_k,
                 "min_score": min_score,
+                "use_rerank": use_rerank,
+                "candidate_k": candidate_k if use_rerank else None,
                 "history": history_payload,
             }
             try:
@@ -795,6 +816,12 @@ with st.sidebar:
 
     with st.expander("Retrieval settings", expanded=False):
         top_k = st.slider("Top-K chunks", min_value=1, max_value=15, value=5)
+        use_rerank = st.toggle("Use reranker", value=True)
+        candidate_k = (
+            st.slider("Candidate pool", min_value=max(top_k, 10), max_value=40, value=max(top_k, 20), step=5)
+            if use_rerank
+            else top_k
+        )
         min_score = st.slider(
             "Min similarity score",
             min_value=0.0,
@@ -816,7 +843,8 @@ if documents:
         if selected_doc_ids
         else f"{len(documents)} indexed"
     )
-    pill_html = f"<span class='scope-pill'>{scope_text} &middot; k={top_k} &middot; min {min_score:.2f}</span>"
+    rerank_tag = " &middot; rerank" if use_rerank else ""
+    pill_html = f"<span class='scope-pill'>{scope_text} &middot; k={top_k} &middot; min {min_score:.2f}{rerank_tag}</span>"
 else:
     pill_html = ""
 
@@ -881,4 +909,4 @@ typed_question = st.chat_input("Ask a question about your documents...")
 active_question = typed_question or queued_question
 
 if active_question:
-    run_rag_query(active_question, selected_doc_ids, top_k, min_score, show_trace)
+    run_rag_query(active_question, selected_doc_ids, top_k, min_score, use_rerank, candidate_k, show_trace)
