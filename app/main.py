@@ -1,41 +1,47 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
-from app.database import init_db
-from app.routers import papers, qa, search, compare
-from app.config import settings
 import os
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from app.config import settings
+from app.database import init_db
+from app.routers import documents, rag
+from app.services.embeddings import UpstreamServiceError
+
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Ensure folders exist
+async def lifespan(_app: FastAPI):
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.chroma_persist_dir, exist_ok=True)
-    # Initialize SQLite database schema
     await init_db()
     yield
 
+
 app = FastAPI(
-    title='AI Research Assistant',
-    description='RAG-powered research paper Q&A system',
-    version='1.0.0',
-    lifespan=lifespan
+    title="RAG AI Assistant",
+    description="Document ingestion, vector retrieval, and grounded RAG Q&A API",
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=['*'],
+    allow_origins=settings.allowed_origins_list(),
     allow_credentials=True,
-    allow_methods=['*'],
-    allow_headers=['*']
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-# Register routers
-app.include_router(papers.router,  prefix='/papers',  tags=['Papers'])
-app.include_router(qa.router,      prefix='/papers',  tags=['Q&A'])
-app.include_router(search.router,  prefix='/search',  tags=['Search'])
-app.include_router(compare.router, prefix='/compare', tags=['Compare'])
 
-@app.get('/')
+@app.exception_handler(UpstreamServiceError)
+async def handle_upstream_error(_request: Request, exc: UpstreamServiceError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+
+app.include_router(documents.router, prefix="/documents", tags=["Documents"])
+app.include_router(rag.router, prefix="/rag", tags=["RAG"])
+
+
+@app.get("/")
 async def root():
-    return {'status': 'ok', 'version': '1.0.0'}
+    return {"status": "ok", "version": "2.0.0"}

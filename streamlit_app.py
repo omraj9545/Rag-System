@@ -1,363 +1,884 @@
-import streamlit as st
-import requests
+import html
 import os
+import requests
+import streamlit as st
 
-# Backend API URL config
-API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip('/')
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip("/")
 
-# Page Config
+STARTER_PROMPTS = [
+    "Summarize the main points of my documents.",
+    "List key skills, methods, or findings.",
+    "What gaps or limitations are mentioned?",
+]
+
 st.set_page_config(
-    page_title="AI Research Assistant",
-    page_icon="📄",
+    page_title="RAG AI Assistant",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Inject Custom Times New Roman / Theme-Aware Editorial Academic Styling
-st.markdown("""
+st.markdown(
+    """
 <style>
-/* Main Serif Fonts (Times New Roman) - Respecting Dark/Light Theme Colors */
-html, body, [class*="css"] {
-    font-family: 'Times New Roman', Times, Georgia, serif !important;
+:root {
+    --bg-canvas: #12161C;
+    --bg-sidebar: #161C24;
+    --bg-surface: #1B222C;
+    --bg-surface-hover: #212A36;
+    --border-subtle: #26303E;
+    --border-strong: #344154;
+    --text-primary: #EAE6DF;
+    --text-secondary: #9AA3B2;
+    --accent: #D4A359;
+    --accent-hover: #E2B874;
+    --accent-soft: rgba(212, 163, 89, 0.14);
+    --accent-border: rgba(212, 163, 89, 0.38);
+    --success: #4ADE80;
+    --success-soft: rgba(74, 222, 128, 0.12);
+    --success-border: rgba(74, 222, 128, 0.32);
+    --warn: #F0B45A;
+    --warn-soft: rgba(240, 180, 90, 0.12);
+    --warn-border: rgba(240, 180, 90, 0.34);
+    --danger: #F27474;
+    --danger-soft: rgba(242, 116, 116, 0.12);
+    --danger-border: rgba(242, 116, 116, 0.38);
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
 }
 
-/* Titles and Headers */
-.main-header {
-    font-size: 2.5rem;
-    font-weight: bold;
-    border-bottom: 2px solid currentColor;
-    padding-bottom: 8px;
-    margin-bottom: 0.5rem;
+/* Global typography & browser surfaces (keeps Streamlit icon ligatures intact) */
+.stApp {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    caret-color: var(--accent);
 }
-.sub-header {
-    opacity: 0.7;
-    font-style: italic;
-    font-size: 1.1rem;
-    margin-bottom: 2rem;
+.stApp ::selection {
+    background: var(--accent-soft);
+    color: var(--text-primary);
+}
+.stApp header[data-testid="stHeader"] {
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.stApp p, .stApp li, .stApp label, .stApp input, .stApp textarea, .stApp button {
+    font-family: var(--font-ui);
 }
 
-/* Sidebar Border */
+/* Remove Streamlit default heading padding inside custom HTML headings */
+.stApp h1.app-title,
+.stApp h2.empty-title,
+.stApp h3.sidebar-section-title {
+    font-family: var(--font-ui) !important;
+    padding: 0 !important;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #46556C;
+}
+
+/* Centered reading column inside main pane */
+[data-testid="stMainBlockContainer"] {
+    max-width: 820px;
+    padding-top: 3.75rem;
+    padding-bottom: 3rem;
+}
+
+/* Sidebar shell (comfortable fixed width when expanded) */
 [data-testid="stSidebar"] {
-    border-right: 1px solid rgba(128, 128, 128, 0.2) !important;
+    background-color: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+}
+[data-testid="stSidebar"][aria-expanded="true"] {
+    min-width: 288px !important;
+    width: 304px !important;
+}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+    padding-top: 1.5rem;
+    padding-left: 1rem;
+    padding-right: 1rem;
 }
 
-/* Minimalist Card Styling (Academic Format) */
-.paper-card {
-    border: 1px solid rgba(128, 128, 128, 0.5);
-    padding: 16px;
-    margin-bottom: 16px;
+/* App header */
+.app-header {
+    padding-bottom: 1rem;
+    margin-bottom: 1.35rem;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.9rem;
+    flex-wrap: wrap;
 }
-.badge {
-    padding: 2px 8px;
-    border: 1px solid rgba(128, 128, 128, 0.8);
-    font-size: 0.8rem;
-    display: inline-block;
-    margin-right: 8px;
+.app-title {
+    margin: 0 !important;
+    font-size: 1.85rem !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.025em !important;
+    color: var(--text-primary) !important;
+    line-height: 1.18 !important;
 }
-.badge-secondary {
-    border: 1px solid currentColor;
-    padding: 2px 8px;
-    font-size: 0.8rem;
-    display: inline-block;
+.app-subtitle {
+    margin: 0.32rem 0 0 0;
+    font-size: 0.93rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+.scope-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-/* Excerpt Sources Styling (Quotation Style) */
+/* Sidebar section titles & stats */
+.sidebar-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: nowrap;
+    margin: 0.15rem 0 0.7rem 0;
+}
+.sidebar-section-title {
+    margin: 0 !important;
+    font-size: 0.9rem !important;
+    font-weight: 600 !important;
+    color: var(--text-primary) !important;
+    letter-spacing: 0.005em !important;
+    white-space: nowrap;
+}
+.count-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-size: 0.72rem;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.sidebar-divider {
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    margin: 1.15rem 0;
+}
+
+/* Document rows in sidebar */
+.doc-item {
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    margin-bottom: 4px;
+    transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.doc-item:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-surface-hover);
+}
+.doc-title {
+    font-size: 0.87rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.doc-meta {
+    margin-top: 3px;
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Empty states */
+.empty-state {
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    padding: 1.45rem 1.5rem;
+    text-align: left;
+    margin-top: 0.25rem;
+}
+.empty-title {
+    margin: 0 0 0.4rem 0 !important;
+    font-size: 1.15rem !important;
+    font-weight: 600 !important;
+    color: var(--text-primary) !important;
+    line-height: 1.35 !important;
+}
+.empty-body {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+    line-height: 1.55;
+    max-width: 62ch;
+}
+.starter-label {
+    margin: 1.2rem 0 0.55rem 0;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+/* Chat messages */
+[data-testid="stChatMessage"] {
+    background: transparent;
+    padding: 0.9rem 0;
+    border-bottom: 1px solid rgba(38, 48, 62, 0.55);
+}
+[data-testid="stChatMessage"] p,
+[data-testid="stChatMessage"] li {
+    font-size: 0.96rem;
+    line-height: 1.62;
+    color: var(--text-primary);
+    max-width: 72ch;
+}
+[data-testid="stChatInput"] textarea {
+    background: var(--bg-surface) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: 10px !important;
+    color: var(--text-primary) !important;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+[data-testid="stChatInput"] textarea:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px var(--accent-soft) !important;
+}
+
+/* Status pills */
+.status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0.45rem 0 0.6rem 0;
+}
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+}
+.status-grounded {
+    background: var(--success-soft);
+    border: 1px solid var(--success-border);
+    color: var(--success);
+}
+.status-ungrounded {
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
+}
+
+/* Retrieved source cards (full hairline border + similarity meter) */
 .source-card {
-    border-left: 2px solid currentColor;
-    padding: 12px 16px;
-    margin: 8px 0;
-    font-style: italic;
-    opacity: 0.9;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+}
+.source-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.source-id-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.cite-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.source-doc-name {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.source-meta {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.score-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+.score-track {
+    width: 64px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--border-subtle);
+    overflow: hidden;
+}
+.score-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+}
+.score-value {
+    font-size: 0.74rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+.source-excerpt {
+    font-size: 0.88rem;
+    line-height: 1.55;
+    color: #D6D2CA;
+    white-space: pre-wrap;
+    margin: 0;
 }
 
-/* Override input widgets styling to match minimal theme */
-input, select, textarea {
-    border-radius: 0px !important;
+/* Trace summary strip */
+.trace-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.trace-cell {
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    background: var(--bg-surface);
+    padding: 8px 10px;
+}
+.trace-label {
+    font-size: 0.71rem;
+    color: var(--text-secondary);
+    margin-bottom: 2px;
+}
+.trace-val {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.trace-foot {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
 }
 
-/* Override default button corners */
+/* Buttons, expanders, file uploader polish */
 div.stButton > button {
-    border-radius: 0px !important;
-    transition: all 0.2s ease;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    font-weight: 500;
+    transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+div.stButton > button:hover {
+    border-color: var(--accent-border);
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+}
+div.stButton > button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+div.stButton > button[kind="primary"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #12161C;
+    font-weight: 600;
+}
+div.stButton > button[kind="primary"]:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    color: #12161C;
+}
+
+[data-testid="stSidebar"] div.stButton > button[kind="secondary"] {
+    min-height: 30px;
+    padding: 3px 10px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    margin-bottom: 10px;
+}
+[data-testid="stSidebar"] div.stButton > button[kind="secondary"]:hover {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+[data-testid="stMain"] [data-testid="stHorizontalBlock"] div.stButton > button {
+    min-height: 70px;
+    padding: 12px 14px;
+    justify-content: flex-start;
+    text-align: left;
+    line-height: 1.4;
+    white-space: normal;
+}
+
+[data-testid="stExpander"] {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: rgba(27, 34, 44, 0.45);
+    margin-top: 6px;
+}
+[data-testid="stExpander"] summary {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+[data-testid="stExpander"] summary:hover {
+    color: var(--text-primary);
+}
+
+[data-testid="stFileUploaderDropzone"] {
+    background: var(--bg-surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+}
+[data-testid="stFileUploaderDropzone"]:hover {
+    border-color: var(--accent-border);
+}
+
+/* Responsive trace grid */
+@media (max-width: 640px) {
+    .trace-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-# Helper function to check API status (fast, non-blocking)
-def check_backend():
+
+def check_backend() -> bool:
     try:
-        base_url = API_URL.rstrip('/')
-        response = requests.get(f"{base_url}/", timeout=2)
+        response = requests.get(f"{API_URL}/", timeout=2)
         return response.ok
     except Exception:
         return False
 
-# Render Warning / Auto-Wake-Up with browser-side parallel polling
-if not check_backend():
-    st.markdown("### Starting Backend Server...")
-    st.info(
-        "The backend server goes to sleep after inactivity on Render's free tier. "
-        "It is now booting up automatically. This typically takes **60–90 seconds**."
-    )
-    
-    # Inject JavaScript that polls the backend from the browser in parallel.
-    # Once it gets a response, it automatically reloads the page.
-    st.components.v1.html(f"""
-    <div id="status" style="font-family: 'Times New Roman', serif; padding: 20px; text-align: center;">
-        <div style="font-size: 18px; margin-bottom: 15px;">Pinging backend server...</div>
-        <div id="timer" style="font-size: 32px; font-weight: bold; margin-bottom: 10px;">0s</div>
-        <div style="width: 100%; background: #333; border-radius: 8px; overflow: hidden; height: 8px;">
-            <div id="bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #4CAF50, #8BC34A); transition: width 0.5s;"></div>
-        </div>
-        <div id="msg" style="margin-top: 12px; color: #aaa; font-size: 14px;">Attempting to connect...</div>
-    </div>
-    <script>
-        const backendUrl = "{API_URL.rstrip('/')}";
-        let seconds = 0;
-        const maxWait = 120;
-        
-        function ping() {{
-            seconds++;
-            document.getElementById("timer").textContent = seconds + "s";
-            document.getElementById("bar").style.width = Math.min((seconds / maxWait) * 100, 95) + "%";
-            document.getElementById("msg").textContent = "Attempt " + seconds + " — waiting for backend response...";
-            
-            fetch(backendUrl + "/", {{ mode: "no-cors", cache: "no-store" }})
-                .then(() => {{
-                    // no-cors returns opaque response, so also try a real check
-                    return fetch(backendUrl + "/", {{ cache: "no-store" }});
-                }})
-                .then(r => {{
-                    if (r.ok) {{
-                        document.getElementById("msg").textContent = "Backend is alive! Reloading...";
-                        document.getElementById("bar").style.width = "100%";
-                        document.getElementById("bar").style.background = "#4CAF50";
-                        setTimeout(() => window.parent.location.reload(), 500);
-                    }}
-                }})
-                .catch(() => {{}});
-        }}
-        
-        // Ping every 3 seconds in parallel from the browser
-        setInterval(ping, 3000);
-        // Also fire immediately
-        ping();
-    </script>
-    """, height=150)
-    
-    st.stop()
 
-# Initialize browser session ID for user-level isolation
-import uuid
-if "session_id" not in st.session_state:
-    st.session_state["session_id"] = str(uuid.uuid4())
+def format_pages(page_start: int, page_end: int) -> str:
+    return f"p. {page_start}" if page_start == page_end else f"pp. {page_start}-{page_end}"
 
-session_id = st.session_state["session_id"]
-session_headers = {
-    "X-Session-ID": session_id
-}
 
-# Load currently ingested papers
-def get_papers():
+def extract_error_detail(response: requests.Response) -> str:
     try:
-        res = requests.get(f"{API_URL}/papers/", headers=session_headers)
-        if res.ok:
-            return res.json()
+        data = response.json()
+        if isinstance(data, dict) and data.get("detail"):
+            return str(data["detail"])
     except Exception:
         pass
+    return f"HTTP {response.status_code}: {response.text[:300]}"
+
+
+def get_documents():
+    try:
+        res = requests.get(f"{API_URL}/documents/", timeout=10)
+        if res.ok:
+            return res.json()
+    except Exception as exc:
+        st.sidebar.error(f"Could not load documents: {exc}")
     return []
 
-papers = get_papers()
 
-# ─── SIDEBAR: UPLOAD & INVENTORY ──────────────────────────────────────
-with st.sidebar:
-    # HTTP Headers containing LLM routing details and session ID
-    llm_headers = {
-        "X-LLM-Provider": "openrouter",
-        "X-LLM-Model": "qwen/qwen-2.5-72b-instruct",
-        "X-Session-ID": session_id
-    }
-
-    st.markdown("---")
-    st.markdown("### Upload Paper")
-    uploaded_file = st.file_uploader("Select research paper PDF", type=["pdf"])
-    
-    if uploaded_file:
-        if st.button("Ingest Paper", use_container_width=True):
-            with st.spinner("Processing PDF and creating index..."):
-                try:
-                    files = {"file": (uploaded_file.name, uploaded_file.getvalue(), "application/pdf")}
-                    response = requests.post(f"{API_URL}/papers/upload", files=files, headers=session_headers)
-                    if response.ok:
-                        st.success("Ingested successfully.")
-                        st.rerun()
-                    else:
-                        st.error(f"Failed to ingest: {response.json().get('detail', 'Unknown error')}")
-                except Exception as e:
-                    st.error(f"An error occurred: {e}")
-
-    st.markdown("---")
-    st.markdown(f"### Library ({len(papers)} papers)")
-    
-    for paper in papers:
-        col_name, col_del = st.columns([3.5, 2])
-        with col_name:
-            st.markdown(f"**{paper.get('title') or paper.get('filename')}**")
-            st.caption(f"Pages: {paper.get('num_pages')} | Chunks: {paper.get('num_chunks')}")
-        with col_del:
-            if st.button("Delete", key=f"del_{paper.get('id')}"):
-                try:
-                    res = requests.delete(f"{API_URL}/papers/{paper.get('id')}", headers=session_headers)
-                    if res.ok:
-                        st.rerun()
-                except Exception as e:
-                    st.error(f"Error: {e}")
-        st.markdown("<hr style='margin: 8px 0; border: 0; border-top: 1px solid rgba(128, 128, 128, 0.2);'/>", unsafe_allow_html=True)
+def render_status_pill(grounded: bool, source_count: int):
+    if grounded:
+        noun = "source" if source_count == 1 else "sources"
+        st.markdown(
+            f"<div class='status-row'><span class='status-pill status-grounded'>"
+            f"Grounded &middot; {source_count} {noun}</span></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            "<div class='status-row'><span class='status-pill status-ungrounded'>"
+            "Insufficient context &middot; generation skipped</span></div>",
+            unsafe_allow_html=True,
+        )
 
 
-# ─── MAIN APP PAGE ──────────────────────────────────────────────────
-st.markdown("<div class='main-header'>AI Research Assistant</div>", unsafe_allow_html=True)
-st.markdown("<div class='sub-header'>Semantic Search, RAG Q&A, structured summaries, and paper comparisons.</div>", unsafe_allow_html=True)
+def render_sources(sources):
+    if not sources:
+        return
+    with st.expander(f"Sources ({len(sources)})", expanded=False):
+        cards_html = []
+        for src in sources:
+            pages = format_pages(src["page_start"], src["page_end"])
+            title = html.escape(str(src["document_title"]))
+            filename = html.escape(str(src["filename"]))
+            excerpt = html.escape(str(src["text"]))
+            score = max(0.0, min(1.0, float(src["score"])))
+            pct = int(round(score * 100))
+            cards_html.append(
+                f"<div class='source-card'>"
+                f"<div class='source-head'>"
+                f"<div class='source-id-group'>"
+                f"<span class='cite-badge'>{src['citation_id']}</span>"
+                f"<div>"
+                f"<div class='source-doc-name'>{title}</div>"
+                f"<div class='source-meta'>{filename} &middot; {pages} &middot; Chunk {src['chunk_index']}</div>"
+                f"</div>"
+                f"</div>"
+                f"<div class='score-meter'>"
+                f"<div class='score-track'><div class='score-fill' style='width:{pct}%'></div></div>"
+                f"<span class='score-value'>{score:.3f}</span>"
+                f"</div>"
+                f"</div>"
+                f"<p class='source-excerpt'>{excerpt}</p>"
+                f"</div>"
+            )
+        st.markdown("".join(cards_html), unsafe_allow_html=True)
 
-if not papers:
-    st.info("Welcome. Your library is empty. Upload a PDF paper in the sidebar to begin.")
+
+def render_trace(trace):
+    if not trace:
+        return
+    with st.expander("Query details", expanded=False):
+        provider = trace.get("provider")
+        model = trace.get("model")
+        model_label = (
+            html.escape(f"{provider} / {model}")
+            if provider and model
+            else "Skipped (no chunks above threshold)"
+        )
+        st.markdown(
+            f"<div class='trace-grid'>"
+            f"<div class='trace-cell'><div class='trace-label'>Retrieved</div><div class='trace-val'>{trace['retrieved_count']}</div></div>"
+            f"<div class='trace-cell'><div class='trace-label'>Kept</div><div class='trace-val'>{trace['kept_count']}</div></div>"
+            f"<div class='trace-cell'><div class='trace-label'>Context chars</div><div class='trace-val'>{trace['context_chars']}</div></div>"
+            f"<div class='trace-cell'><div class='trace-label'>Total latency</div><div class='trace-val'>{trace['total_ms']:.0f} ms</div></div>"
+            f"</div>"
+            f"<div class='trace-foot'>"
+            f"Embed {trace['embed_ms']:.0f} ms &middot; "
+            f"Retrieve {trace['retrieve_ms']:.0f} ms &middot; "
+            f"Generate {trace['generate_ms']:.0f} ms &middot; "
+            f"Top-K {trace['top_k']} &middot; "
+            f"Min score {trace['min_score']:.2f}<br>"
+            f"Model: {model_label}"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def run_rag_query(question: str, selected_doc_ids, top_k: int, min_score: float, show_trace: bool):
+    history_payload = [
+        {"role": m["role"], "content": m["content"]}
+        for m in st.session_state["messages"][-6:]
+    ]
+    st.session_state["messages"].append({"role": "user", "content": question})
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    with st.chat_message("assistant"):
+        with st.spinner("Searching documents and drafting answer..."):
+            payload = {
+                "question": question,
+                "document_ids": selected_doc_ids or None,
+                "top_k": top_k,
+                "min_score": min_score,
+                "history": history_payload,
+            }
+            try:
+                res = requests.post(f"{API_URL}/rag/query", json=payload, timeout=60)
+                if res.ok:
+                    data = res.json()
+                    answer = data["answer"]
+                    grounded = data["grounded"]
+                    sources = data.get("sources", [])
+                    trace = data.get("trace")
+
+                    st.markdown(answer)
+                    render_status_pill(grounded, len(sources))
+                    render_sources(sources)
+                    if show_trace:
+                        render_trace(trace)
+
+                    st.session_state["messages"].append(
+                        {
+                            "role": "assistant",
+                            "content": answer,
+                            "grounded": grounded,
+                            "sources": sources,
+                            "trace": trace,
+                        }
+                    )
+                else:
+                    err = extract_error_detail(res)
+                    st.error(err)
+                    st.session_state["messages"].append(
+                        {
+                            "role": "assistant",
+                            "content": f"Error: {err}",
+                            "grounded": False,
+                            "sources": [],
+                            "trace": None,
+                        }
+                    )
+            except Exception as exc:
+                err = f"Connection error: {exc}"
+                st.error(err)
+                st.session_state["messages"].append(
+                    {
+                        "role": "assistant",
+                        "content": err,
+                        "grounded": False,
+                        "sources": [],
+                        "trace": None,
+                    }
+                )
+
+
+if not check_backend():
+    st.error(
+        f"Cannot reach the backend server at `{API_URL}`. "
+        "Start the FastAPI backend and refresh this page."
+    )
     st.stop()
 
-# Navigation Tabs (No symbols, plain text, removed Citation Generator)
-tab_qa, tab_sum, tab_search, tab_compare = st.tabs([
-    "Q&A Assistant", 
-    "Summarizer", 
-    "Semantic Search", 
-    "Compare Papers"
-])
+if "messages" not in st.session_state:
+    st.session_state["messages"] = []
+if "pending_question" not in st.session_state:
+    st.session_state["pending_question"] = None
 
-# ─── TAB 1: RAG Q&A ──────────────────────────────────────────────────
-with tab_qa:
-    st.markdown("### Ask Questions")
-    selected_paper = st.selectbox(
-        "Select paper:",
-        papers,
-        format_func=lambda p: p.get('title') or p.get('filename'),
-        key="qa_paper_select"
+documents = get_documents()
+doc_lookup = {d["id"]: d for d in documents}
+total_chunks = sum(d.get("num_chunks", 0) for d in documents)
+
+# ─── SIDEBAR ──────────────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown(
+        "<div class='sidebar-section-header'>"
+        "<h3 class='sidebar-section-title'>Upload PDF</h3>"
+        "</div>",
+        unsafe_allow_html=True,
     )
-    
-    question = st.text_input("Enter question:", placeholder="What are the key results or contributions?")
-    top_k = st.slider("Context size (chunks):", min_value=1, max_value=10, value=5, key="qa_top_k")
-    
-    if st.button("Submit Question", type="primary") and question:
-        with st.spinner("Generating answer..."):
-            try:
-                payload = {"question": question, "top_k": top_k}
-                res = requests.post(
-                    f"{API_URL}/papers/{selected_paper.get('id')}/ask", 
-                    json=payload, 
-                    headers=llm_headers
-                )
-                if res.ok:
-                    data = res.json()
-                    st.markdown("#### Answer:")
-                    st.write(data.get("answer"))
-                    
-                    st.markdown("---")
-                    st.markdown("#### References:")
-                    for idx, src in enumerate(data.get("sources", [])):
-                        with st.expander(f"Excerpt {src['excerpt_num']} | Page {src['page']} | Score: {src['score']:.2f}"):
-                            st.markdown(f"<div class='source-card'>{src['text']}</div>", unsafe_allow_html=True)
-                else:
-                    st.error(res.json().get("detail", "Error processing request."))
-            except Exception as e:
-                st.error(f"Connection error: {e}")
-
-
-# ─── TAB 2: SUMMARIZER ───────────────────────────────────────────────
-with tab_sum:
-    st.markdown("### Summarizer")
-    selected_sum_paper = st.selectbox(
-        "Select paper to summarize:",
-        papers,
-        format_func=lambda p: p.get('title') or p.get('filename'),
-        key="sum_paper_select"
+    uploaded_file = st.file_uploader(
+        "Choose a PDF file",
+        type=["pdf"],
+        label_visibility="collapsed",
     )
-    
-    if st.button("Generate Summary", type="primary"):
-        with st.spinner("Generating structured summary..."):
-            try:
-                res = requests.get(
-                    f"{API_URL}/papers/{selected_sum_paper.get('id')}/summarize", 
-                    headers=llm_headers
-                )
-                if res.ok:
-                    summary_text = res.json().get("summary")
-                    st.markdown("#### Summary:")
-                    st.markdown(summary_text)
-                else:
-                    st.error(res.json().get("detail", "Error generating summary."))
-            except Exception as e:
-                st.error(f"Connection error: {e}")
-
-
-# ─── TAB 3: SEMANTIC SEARCH ──────────────────────────────────────────
-with tab_search:
-    st.markdown("### Cross-Paper Semantic Search")
-    query = st.text_input("Enter search query:", placeholder="Query terms...")
-    search_k = st.slider("Number of results:", min_value=1, max_value=20, value=5, key="search_k")
-    
-    if st.button("Search", type="primary") and query:
-        with st.spinner("Searching..."):
-            try:
-                res = requests.get(f"{API_URL}/search/", params={"q": query, "top_k": search_k}, headers=session_headers)
-                if res.ok:
-                    data = res.json()
-                    results = data.get("results", [])
-                    st.markdown(f"Results: {len(results)} matches")
-                    
-                    for r in results:
-                        st.markdown(f"""
-                        <div class='paper-card'>
-                            <span class='badge'>{r['paper']['title']}</span>
-                            <span class='badge-secondary'>Page {r['page']}</span>
-                            <div style='margin-top: 10px; line-height: 1.5;'>{r['text']}</div>
-                            <div style='margin-top: 8px; text-align: right;'>
-                                <small>Score: {r['score']:.2f}</small>
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-                else:
-                    st.error("Error executing search.")
-            except Exception as e:
-                st.error(f"Connection error: {e}")
-
-
-# ─── TAB 4: COMPARE PAPERS ───────────────────────────────────────────
-with tab_compare:
-    st.markdown("### Multi-Paper Comparative Analysis")
-    selected_pids = st.multiselect(
-        "Select papers to compare (min 2):",
-        papers,
-        format_func=lambda p: p.get('title') or p.get('filename')
-    )
-    aspect = st.text_input("Comparison aspect:", value="methodology, findings, and contributions")
-    
-    if st.button("Compare", type="primary"):
-        if len(selected_pids) < 2:
-            st.warning("Please select at least 2 papers.")
-        else:
-            with st.spinner("Generating comparison..."):
+    if uploaded_file:
+        if st.button("Index PDF", type="primary", use_container_width=True):
+            with st.spinner("Indexing document..."):
                 try:
-                    payload = {
-                        "paper_ids": [p.get("id") for p in selected_pids],
-                        "aspect": aspect
+                    files = {
+                        "file": (
+                            uploaded_file.name,
+                            uploaded_file.getvalue(),
+                            "application/pdf",
+                        )
                     }
                     res = requests.post(
-                        f"{API_URL}/compare/", 
-                        json=payload, 
-                        headers=llm_headers
+                        f"{API_URL}/documents/upload",
+                        files=files,
+                        timeout=60,
                     )
                     if res.ok:
-                        data = res.json()
-                        st.markdown("#### Comparison Report:")
-                        st.markdown(data.get("comparison"))
+                        info = res.json()
+                        st.success(
+                            f"Added {info['title']} "
+                            f"({info['num_pages']}p, {info['num_chunks']} chunks)."
+                        )
+                        st.rerun()
                     else:
-                        st.error(res.json().get("detail", "Error generating comparison."))
-                except Exception as e:
-                    st.error(f"Connection error: {e}")
+                        st.error(extract_error_detail(res))
+                except Exception as exc:
+                    st.error(f"Upload failed: {exc}")
+
+    st.markdown("<hr class='sidebar-divider'/>", unsafe_allow_html=True)
+
+    pdf_label = "PDF" if len(documents) == 1 else "PDFs"
+    chunk_label = "chunk" if total_chunks == 1 else "chunks"
+    st.markdown(
+        f"<div class='sidebar-section-header'>"
+        f"<h3 class='sidebar-section-title'>Documents</h3>"
+        f"<span class='count-pill'>{len(documents)} {pdf_label} &middot; {total_chunks} {chunk_label}</span>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+    selected_doc_ids = []
+    if documents:
+        if len(documents) > 1:
+            selected_doc_ids = st.multiselect(
+                "Query scope",
+                options=[d["id"] for d in documents],
+                format_func=lambda doc_id: doc_lookup[doc_id]["title"]
+                or doc_lookup[doc_id]["filename"],
+                placeholder="All documents",
+                key="rag_doc_filter",
+            )
+        for doc in documents:
+            safe_title = html.escape(str(doc["title"]))
+            safe_file = html.escape(str(doc["filename"]))
+            st.markdown(
+                f"<div class='doc-item'>"
+                f"<div class='doc-title' title='{safe_title}'>{safe_title}</div>"
+                f"<div class='doc-meta' title='{safe_file}'>{safe_file} &middot; {doc['num_pages']}p &middot; {doc['num_chunks']} ch</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Remove document", key=f"del_{doc['id']}", use_container_width=True):
+                try:
+                    res = requests.delete(
+                        f"{API_URL}/documents/{doc['id']}",
+                        timeout=10,
+                    )
+                    if res.ok:
+                        st.rerun()
+                    else:
+                        st.error(extract_error_detail(res))
+                except Exception as exc:
+                    st.error(f"Delete failed: {exc}")
+    else:
+        st.caption("No documents indexed yet.")
+
+    st.markdown("<hr class='sidebar-divider'/>", unsafe_allow_html=True)
+
+    with st.expander("Retrieval settings", expanded=False):
+        top_k = st.slider("Top-K chunks", min_value=1, max_value=15, value=5)
+        min_score = st.slider(
+            "Min similarity score",
+            min_value=0.0,
+            max_value=1.0,
+            value=0.0,
+            step=0.05,
+        )
+        show_trace = st.toggle("Show query details", value=True)
+
+    if st.session_state["messages"]:
+        if st.button("Clear conversation", use_container_width=True):
+            st.session_state["messages"] = []
+            st.rerun()
+
+# ─── MAIN WORKSPACE ───────────────────────────────────────────────────
+if documents:
+    scope_text = (
+        f"{len(selected_doc_ids)} selected"
+        if selected_doc_ids
+        else f"{len(documents)} indexed"
+    )
+    pill_html = f"<span class='scope-pill'>{scope_text} &middot; k={top_k} &middot; min {min_score:.2f}</span>"
+else:
+    pill_html = ""
+
+st.markdown(
+    f"<div class='app-header'>"
+    f"<div>"
+    f"<h1 class='app-title'>RAG AI Assistant</h1>"
+    f"<p class='app-subtitle'>Ask questions across your PDFs and inspect every cited source.</p>"
+    f"</div>"
+    f"{pill_html}"
+    f"</div>",
+    unsafe_allow_html=True,
+)
+
+if not documents:
+    st.markdown(
+        "<div class='empty-state'>"
+        "<h2 class='empty-title'>Add a PDF to start</h2>"
+        "<p class='empty-body'>"
+        "Upload a document from the sidebar and select Index PDF. "
+        "Every answer is drawn strictly from matching passages in your library, "
+        "with page numbers and similarity scores attached."
+        "</p>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.stop()
+
+# Render chat history or helpful starter prompts
+queued_question = st.session_state["pending_question"]
+if queued_question:
+    st.session_state["pending_question"] = None
+
+if not st.session_state["messages"] and not queued_question:
+    st.markdown(
+        "<div class='empty-state'>"
+        "<h2 class='empty-title'>Ready to answer questions</h2>"
+        "<p class='empty-body'>"
+        "Type a question below or pick a starter prompt. Answers cite exact chunks "
+        "and skip generation when nothing meets your similarity threshold."
+        "</p>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div class='starter-label'>Suggested prompts</div>", unsafe_allow_html=True)
+    cols = st.columns(3)
+    for col, prompt in zip(cols, STARTER_PROMPTS):
+        if col.button(prompt, use_container_width=True):
+            st.session_state["pending_question"] = prompt
+            st.rerun()
+else:
+    for msg in st.session_state["messages"]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg["role"] == "assistant":
+                render_status_pill(msg.get("grounded", False), len(msg.get("sources", [])))
+                render_sources(msg.get("sources", []))
+                if show_trace:
+                    render_trace(msg.get("trace"))
+
+typed_question = st.chat_input("Ask a question about your documents...")
+active_question = typed_question or queued_question
+
+if active_question:
+    run_rag_query(active_question, selected_doc_ids, top_k, min_score, show_trace)
