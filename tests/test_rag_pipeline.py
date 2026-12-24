@@ -89,7 +89,7 @@ async def test_rag_skips_llm_when_below_min_score(client, tmp_path, mock_embeddi
             "/rag/query",
             json={"question": "Explain quantum qubits", "top_k": 3, "min_score": 0.5},
         )
-        assert res.status_code == 200
+        assert res.status_code == 200, res.text
         body = res.json()
         assert body["grounded"] is False
         assert body["sources"] == []

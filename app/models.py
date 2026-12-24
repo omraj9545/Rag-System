@@ -37,6 +37,7 @@ class Chunk(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     document_id = Column(String, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
     text = Column(Text, nullable=False)
+    context_prefix = Column(Text, nullable=True)
     chunk_index = Column(Integer, nullable=False)
     page_start = Column(Integer, nullable=False)
     page_end = Column(Integer, nullable=False)

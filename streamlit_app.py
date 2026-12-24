@@ -384,6 +384,42 @@ st.markdown(
     white-space: pre-wrap;
     margin: 0;
 }
+.source-context {
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    background: rgba(212, 163, 89, 0.07);
+    border: 1px solid rgba(212, 163, 89, 0.22);
+    border-radius: 6px;
+    padding: 6px 9px;
+    margin-bottom: 8px;
+}
+.doc-badge {
+    display: inline-block;
+    margin-top: 5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-family: var(--font-mono);
+    letter-spacing: 0.01em;
+}
+.doc-badge-ctx {
+    background: var(--success-soft);
+    border: 1px solid var(--success-border);
+    color: var(--success);
+}
+.doc-badge-basic {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+}
+.expanded-list {
+    margin: 6px 0 0 0;
+    padding-left: 1.1rem;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    line-height: 1.45;
+}
 
 /* Trace summary strip */
 .trace-grid {
@@ -568,8 +604,18 @@ def render_sources(sources):
             score = max(0.0, min(1.0, float(src["score"])))
             pct = int(round(score * 100))
             meta_line = f"{filename} &middot; {pages} &middot; Chunk {src['chunk_index']}"
-            if src.get("rerank_score") is not None and src.get("vector_score") is not None:
+            if src.get("vector_score") is not None:
                 meta_line += f" &middot; vec {float(src['vector_score']):.3f}"
+            if src.get("bm25_score") is not None:
+                meta_line += f" &middot; bm25 {float(src['bm25_score']):.2f}"
+            if src.get("rrf_score") is not None:
+                meta_line += f" &middot; rrf {float(src['rrf_score']):.4f}"
+            ctx_prefix = src.get("context_prefix")
+            ctx_html = (
+                f"<div class='source-context'><strong>Context:</strong> {html.escape(str(ctx_prefix))}</div>"
+                if ctx_prefix
+                else ""
+            )
             cards_html.append(
                 f"<div class='source-card'>"
                 f"<div class='source-head'>"
@@ -585,6 +631,7 @@ def render_sources(sources):
                 f"<span class='score-value'>{score:.3f}</span>"
                 f"</div>"
                 f"</div>"
+                f"{ctx_html}"
                 f"<p class='source-excerpt'>{excerpt}</p>"
                 f"</div>"
             )
@@ -608,6 +655,14 @@ def render_trace(trace):
             rerank_label = html.escape(f"{trace.get('rerank_model') or 'reranker'} (fallback to vector order)")
         else:
             rerank_label = "Off / skipped"
+        hybrid_label = "BM25 + Vector (RRF)" if trace.get("hybrid_used") else "Vector only"
+        expanded_queries = trace.get("expanded_queries") or []
+        exp_items_html = ""
+        if len(expanded_queries) > 1:
+            items = "".join(f"<li>{html.escape(str(q))}</li>" for q in expanded_queries)
+            exp_items_html = f"<ul class='expanded-list'>{items}</ul>"
+        elif trace.get("expansion_fallback"):
+            exp_items_html = "<div class='trace-foot'>Query expansion fell back to original question.</div>"
         st.markdown(
             f"<div class='trace-grid'>"
             f"<div class='trace-cell'><div class='trace-label'>Retrieved</div><div class='trace-val'>{trace['retrieved_count']}</div></div>"
@@ -616,15 +671,17 @@ def render_trace(trace):
             f"<div class='trace-cell'><div class='trace-label'>Total latency</div><div class='trace-val'>{trace['total_ms']:.0f} ms</div></div>"
             f"</div>"
             f"<div class='trace-foot'>"
+            f"Expand {trace.get('expansion_ms', 0.0):.0f} ms &middot; "
             f"Embed {trace['embed_ms']:.0f} ms &middot; "
             f"Retrieve {trace['retrieve_ms']:.0f} ms &middot; "
             f"Rerank {trace.get('rerank_ms', 0.0):.0f} ms &middot; "
-            f"Generate {trace['generate_ms']:.0f} ms &middot; "
-            f"Top-K {trace['top_k']} &middot; "
-            f"Min score {trace['min_score']:.2f}<br>"
+            f"Generate {trace['generate_ms']:.0f} ms<br>"
+            f"Search: {hybrid_label} (dense {trace.get('dense_hits', 0)}, bm25 {trace.get('bm25_hits', 0)}) &middot; "
+            f"Top-K {trace['top_k']} &middot; Min score {trace['min_score']:.2f}<br>"
             f"Reranker: {rerank_label}<br>"
             f"Model: {model_label}"
-            f"</div>",
+            f"</div>"
+            f"{exp_items_html}",
             unsafe_allow_html=True,
         )
 
@@ -634,6 +691,8 @@ def run_rag_query(
     selected_doc_ids,
     top_k: int,
     min_score: float,
+    use_hybrid: bool,
+    use_query_expansion: bool,
     use_rerank: bool,
     candidate_k: int,
     show_trace: bool,
@@ -653,8 +712,10 @@ def run_rag_query(
                 "document_ids": selected_doc_ids or None,
                 "top_k": top_k,
                 "min_score": min_score,
+                "use_hybrid": use_hybrid,
+                "use_query_expansion": use_query_expansion,
                 "use_rerank": use_rerank,
-                "candidate_k": candidate_k if use_rerank else None,
+                "candidate_k": candidate_k if (use_rerank or use_hybrid or use_query_expansion) else None,
                 "history": history_payload,
             }
             try:
@@ -790,14 +851,45 @@ with st.sidebar:
         for doc in documents:
             safe_title = html.escape(str(doc["title"]))
             safe_file = html.escape(str(doc["filename"]))
+            is_ctx = bool(doc.get("contextualized"))
+            badge_html = (
+                "<span class='doc-badge doc-badge-ctx'>Contextual</span>"
+                if is_ctx
+                else "<span class='doc-badge doc-badge-basic'>Not contextualized</span>"
+            )
             st.markdown(
                 f"<div class='doc-item'>"
                 f"<div class='doc-title' title='{safe_title}'>{safe_title}</div>"
                 f"<div class='doc-meta' title='{safe_file}'>{safe_file} &middot; {doc['num_pages']}p &middot; {doc['num_chunks']} ch</div>"
+                f"{badge_html}"
                 f"</div>",
                 unsafe_allow_html=True,
             )
-            if st.button("Remove document", key=f"del_{doc['id']}", use_container_width=True):
+            if not is_ctx:
+                c_re, c_rm = st.columns(2)
+                if c_re.button("Re-index", key=f"reidx_{doc['id']}", use_container_width=True):
+                    with st.spinner("Adding context headers..."):
+                        try:
+                            res = requests.post(
+                                f"{API_URL}/documents/{doc['id']}/reindex",
+                                timeout=120,
+                            )
+                            if res.ok:
+                                st.rerun()
+                            else:
+                                st.error(extract_error_detail(res))
+                        except Exception as exc:
+                            st.error(f"Re-index failed: {exc}")
+                if c_rm.button("Remove", key=f"del_{doc['id']}", use_container_width=True):
+                    try:
+                        res = requests.delete(f"{API_URL}/documents/{doc['id']}", timeout=10)
+                        if res.ok:
+                            st.rerun()
+                        else:
+                            st.error(extract_error_detail(res))
+                    except Exception as exc:
+                        st.error(f"Delete failed: {exc}")
+            elif st.button("Remove document", key=f"del_{doc['id']}", use_container_width=True):
                 try:
                     res = requests.delete(
                         f"{API_URL}/documents/{doc['id']}",
@@ -816,10 +908,12 @@ with st.sidebar:
 
     with st.expander("Retrieval settings", expanded=False):
         top_k = st.slider("Top-K chunks", min_value=1, max_value=15, value=5)
+        use_hybrid = st.toggle("Hybrid search (BM25 + vector)", value=True)
+        use_query_expansion = st.toggle("Query expansion", value=True)
         use_rerank = st.toggle("Use reranker", value=True)
         candidate_k = (
             st.slider("Candidate pool", min_value=max(top_k, 10), max_value=40, value=max(top_k, 20), step=5)
-            if use_rerank
+            if (use_rerank or use_hybrid or use_query_expansion)
             else top_k
         )
         min_score = st.slider(
@@ -843,8 +937,14 @@ if documents:
         if selected_doc_ids
         else f"{len(documents)} indexed"
     )
-    rerank_tag = " &middot; rerank" if use_rerank else ""
-    pill_html = f"<span class='scope-pill'>{scope_text} &middot; k={top_k} &middot; min {min_score:.2f}{rerank_tag}</span>"
+    tags = [scope_text, f"k={top_k}"]
+    if use_hybrid:
+        tags.append("hybrid")
+    if use_query_expansion:
+        tags.append("expand")
+    if use_rerank:
+        tags.append("rerank")
+    pill_html = f"<span class='scope-pill'>{' &middot; '.join(tags)}</span>"
 else:
     pill_html = ""
 
@@ -909,4 +1009,14 @@ typed_question = st.chat_input("Ask a question about your documents...")
 active_question = typed_question or queued_question
 
 if active_question:
-    run_rag_query(active_question, selected_doc_ids, top_k, min_score, use_rerank, candidate_k, show_trace)
+    run_rag_query(
+        active_question,
+        selected_doc_ids,
+        top_k,
+        min_score,
+        use_hybrid,
+        use_query_expansion,
+        use_rerank,
+        candidate_k,
+        show_trace,
+    )

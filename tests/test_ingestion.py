@@ -75,6 +75,10 @@ async def test_upload_sanitizes_filename_and_isolates_duplicate_names(client, is
 async def test_failed_ingestion_cleans_up_uploaded_file(client, isolated_env, tmp_path):
     pdf_path = create_pdf(tmp_path / "fail.pdf", ["Some valid text here."])
     with patch(
+        "app.services.contextualizer.ContextualizerService.contextualize_chunks",
+        new_callable=AsyncMock,
+        return_value=[""],
+    ), patch(
         "app.services.embeddings.EmbeddingService.embed_batch",
         new_callable=AsyncMock,
         side_effect=RuntimeError("boom with fake-secret"),

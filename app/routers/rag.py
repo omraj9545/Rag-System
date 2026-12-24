@@ -44,6 +44,8 @@ async def query_rag(
             document_ids=doc_filter,
             top_k=body.top_k,
             min_score=body.min_score,
+            use_hybrid=body.use_hybrid,
+            use_query_expansion=body.use_query_expansion,
             use_rerank=body.use_rerank,
             candidate_k=body.candidate_k,
             history=body.history,

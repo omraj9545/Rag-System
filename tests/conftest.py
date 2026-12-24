@@ -9,9 +9,8 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import settings
-from app.database import get_db
+from app.database import ensure_schema_sync, get_db
 from app.main import app
-from app.models import Base
 from app.services.vector_store import VectorStore
 
 
@@ -71,7 +70,7 @@ async def isolated_env(tmp_path):
     test_session_maker = async_sessionmaker(test_engine, expire_on_commit=False)
 
     async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(ensure_schema_sync)
 
     async def _override_get_db():
         async with test_session_maker() as session:
@@ -122,5 +121,7 @@ def mock_embeddings():
         return [make_text_vector(t) for t in texts]
 
     with patch("app.services.embeddings.EmbeddingService.embed", new_callable=AsyncMock, side_effect=_embed) as m_emb, \
-         patch("app.services.embeddings.EmbeddingService.embed_batch", new_callable=AsyncMock, side_effect=_embed_batch) as m_batch:
+         patch("app.services.embeddings.EmbeddingService.embed_batch", new_callable=AsyncMock, side_effect=_embed_batch) as m_batch, \
+         patch("app.services.contextualizer.ContextualizerService.contextualize_chunks", new_callable=AsyncMock, side_effect=lambda title, filename, chunks: [f"From {title}." for _ in chunks]), \
+         patch("app.services.query_expander.QueryExpanderService.expand", new_callable=AsyncMock, side_effect=lambda q, history=None, max_variants=None: __import__("app.services.query_expander", fromlist=["ExpandedQueries"]).ExpandedQueries(standalone_query=q, queries=[q], expanded=False, expansion_ms=0.0, fallback=False)):
         yield m_emb, m_batch

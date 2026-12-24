@@ -3,7 +3,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-from app.models import Document
+from app.models import Chunk, Document
 from app.schemas import (
     ChatMessage,
     PipelineTrace,
@@ -48,47 +48,62 @@ class RAGService:
         document_ids: Optional[List[str]] = None,
         top_k: int = 5,
         min_score: float = 0.0,
+        use_hybrid: Optional[bool] = None,
+        use_query_expansion: Optional[bool] = None,
         use_rerank: Optional[bool] = None,
         candidate_k: Optional[int] = None,
         history: Optional[List[ChatMessage]] = None,
     ) -> RAGQueryResponse:
         total_start = time.perf_counter()
 
-        # 1. Retrieve (and optionally rerank) relevant chunks
+        # 1. Expand query, run hybrid dense+BM25 RRF retrieval, and optionally rerank
         retrieval = await self.retriever.retrieve(
             query=question,
+            db=db,
             top_k=top_k,
             min_score=min_score,
             document_ids=document_ids,
+            history=history,
+            use_hybrid=use_hybrid,
+            use_query_expansion=use_query_expansion,
             use_rerank=use_rerank,
             candidate_k=candidate_k,
         )
 
-        # 2. Enrich chunks with document metadata in a single query (no N+1)
+        # 2. Enrich chunks with Document metadata AND clean raw text/prefix from SQLite
         doc_ids = list({c.document_id for c in retrieval.chunks if c.document_id})
+        chunk_ids = [c.chunk_id for c in retrieval.chunks]
         doc_map: Dict[str, Document] = {}
+        chunk_map: Dict[str, Chunk] = {}
+
         if doc_ids:
-            result = await db.execute(
-                select(Document).where(Document.id.in_(doc_ids))
-            )
-            doc_map = {d.id: d for d in result.scalars().all()}
+            doc_res = await db.execute(select(Document).where(Document.id.in_(doc_ids)))
+            doc_map = {d.id: d for d in doc_res.scalars().all()}
+        if chunk_ids:
+            chunk_res = await db.execute(select(Chunk).where(Chunk.id.in_(chunk_ids)))
+            chunk_map = {c.id: c for c in chunk_res.scalars().all()}
 
         # 3. Assemble sources within context character budget
         sources: List[SourceChunk] = []
         context_blocks: List[str] = []
         context_chars = 0
 
-        for chunk in retrieval.chunks:
-            doc = doc_map.get(chunk.document_id)
+        for hit in retrieval.chunks:
+            doc = doc_map.get(hit.document_id)
             if not doc:
                 continue
 
+            db_chunk = chunk_map.get(hit.chunk_id)
+            raw_text = db_chunk.text if db_chunk else hit.text
+            context_prefix = db_chunk.context_prefix if db_chunk else hit.context_prefix
+
             citation_id = len(sources) + 1
-            page_label = _format_pages(chunk.page_start, chunk.page_end)
+            page_label = _format_pages(hit.page_start, hit.page_end)
+            ctx_line = f"Context: {context_prefix}\n" if context_prefix else ""
             block = (
                 f"[{citation_id}] Document: {doc.title} ({doc.filename}) | "
-                f"{page_label} | Chunk {chunk.chunk_index} | Score: {chunk.score:.3f}\n"
-                f"{chunk.text}"
+                f"{page_label} | Chunk {hit.chunk_index} | Score: {hit.score:.3f}\n"
+                f"{ctx_line}{raw_text}"
             )
             if context_blocks and context_chars + len(block) > settings.max_context_chars:
                 break
@@ -98,17 +113,20 @@ class RAGService:
             sources.append(
                 SourceChunk(
                     citation_id=citation_id,
-                    chunk_id=chunk.chunk_id,
+                    chunk_id=hit.chunk_id,
                     document_id=doc.id,
                     document_title=doc.title,
                     filename=doc.filename,
-                    chunk_index=chunk.chunk_index,
-                    page_start=chunk.page_start,
-                    page_end=chunk.page_end,
-                    score=round(chunk.score, 4),
-                    vector_score=round(chunk.vector_score, 4),
-                    rerank_score=round(chunk.rerank_score, 4) if chunk.rerank_score is not None else None,
-                    text=chunk.text,
+                    chunk_index=hit.chunk_index,
+                    page_start=hit.page_start,
+                    page_end=hit.page_end,
+                    score=round(hit.score, 4),
+                    vector_score=round(hit.vector_score, 4) if hit.vector_score is not None else None,
+                    bm25_score=round(hit.bm25_score, 4) if hit.bm25_score is not None else None,
+                    rrf_score=round(hit.rrf_score, 6) if hit.rrf_score is not None else None,
+                    rerank_score=round(hit.rerank_score, 4) if hit.rerank_score is not None else None,
+                    context_prefix=context_prefix,
+                    text=raw_text,
                 )
             )
 
@@ -117,6 +135,13 @@ class RAGService:
             total_ms = (time.perf_counter() - total_start) * 1000.0
             trace = PipelineTrace(
                 query=question,
+                standalone_query=retrieval.standalone_query,
+                expanded_queries=retrieval.expanded_queries,
+                expansion_ms=retrieval.expansion_ms,
+                expansion_fallback=retrieval.expansion_fallback,
+                hybrid_used=retrieval.hybrid_used,
+                dense_hits=retrieval.dense_hits,
+                bm25_hits=retrieval.bm25_hits,
                 document_filter=document_ids,
                 top_k=top_k,
                 min_score=min_score,
@@ -167,6 +192,13 @@ class RAGService:
 
         trace = PipelineTrace(
             query=question,
+            standalone_query=retrieval.standalone_query,
+            expanded_queries=retrieval.expanded_queries,
+            expansion_ms=retrieval.expansion_ms,
+            expansion_fallback=retrieval.expansion_fallback,
+            hybrid_used=retrieval.hybrid_used,
+            dense_hits=retrieval.dense_hits,
+            bm25_hits=retrieval.bm25_hits,
             document_filter=document_ids,
             top_k=top_k,
             min_score=min_score,
